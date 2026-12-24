@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="카메라">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<title>카메라</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#000;color:#fff;font:15px -apple-system,sans-serif}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:none;position:relative}
+#stage{position:relative;overflow:hidden;background:#111}
+video{width:100%;height:100%;object-fit:cover;display:block}
+#stamp{position:absolute;font-family:ui-monospace,Menlo,monospace;font-weight:700;color:#ffa531;text-shadow:0 0 3px rgba(0,0,0,.7);line-height:1}
+#flash{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+button{border:0;background:rgba(255,255,255,.14);color:#fff;font:inherit;border-radius:99px;padding:8px 14px}
+button.on{background:#ffd60a;color:#000;font-weight:700}
+.row{display:flex;justify-content:center;gap:8px;padding:8px}
+#bottom{display:flex;align-items:center;justify-content:space-between;padding:8px 28px 14px}
+#shutter{width:74px;height:74px;border-radius:50%;background:#fff;border:4px solid #000;outline:3px solid #fff}
+#shutter:active{background:#bbb}
+#thumb,#flip{width:54px;height:54px;padding:0}
+#thumb{border-radius:10px;background:#222 center/cover;position:relative}
+#count{position:absolute;top:-6px;right:-6px;background:#ff3b30;border-radius:99px;min-width:20px;padding:2px 5px;font-size:12px}
+#count:empty{display:none}
+#flip{font-size:24px}
+#msg{position:absolute;left:16px;right:16px;top:40%;text-align:center;line-height:1.6;pointer-events:none;text-shadow:0 0 4px #000}
+#msg button{pointer-events:auto;margin-top:10px}
+#gallery{position:fixed;inset:0;background:#000;display:none;flex-direction:column;padding:calc(env(safe-area-inset-top) + 8px) 8px calc(env(safe-area-inset-bottom) + 8px)}
+#grid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;align-content:start;touch-action:pan-y}
+#grid img{width:100%;aspect-ratio:1;object-fit:cover}
+#gallery p{text-align:center;color:#aaa;font-size:13px;padding:8px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="row" id="ratios">
+    <button data-r="4:3" class="on">4:3</button><button data-r="16:9">16:9</button><button data-r="1:1">1:1</button>
+  </div>
+  <div id="area">
+    <div id="stage"><video playsinline muted autoplay></video><div id="stamp"></div><div id="flash"></div></div>
+    <div id="msg"></div>
+  </div>
+  <div class="row" id="zooms"><button data-z="1" class="on">1x</button><button data-z="2">2x</button><button data-z="3">3x</button></div>
+  <div id="bottom">
+    <button id="thumb" aria-label="찍은 사진"><span id="count"></span></button>
+    <button id="shutter" aria-label="촬영"></button>
+    <button id="flip" aria-label="전면 후면 전환">⟲</button>
+  </div>
+</div>
+<div id="gallery">
+  <div class="row"><button id="close">닫기</button><button id="save" class="on">사진 앱에 저장</button><button id="clear">비우기</button></div>
+  <p>저장을 누른 뒤 "이미지 저장"을 선택하세요. 저장을 확인한 다음 비워 주세요.</p>
+  <div id="grid"></div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const video = $('video'), stage = $('#stage'), area = $('#area'), msg = $('#msg');
+let facing = 'environment', ratio = '4:3', zoom = 1, stream = null, photos = [], db = null, request = 0, busy = false;
+
+const today = () => { const d = new Date(), p = n => String(n).padStart(2,'0');
+  return p(d.getFullYear() % 100) + '.' + p(d.getMonth()+1) + '.' + p(d.getDate()); };
+const aspect = () => { const [a,b] = ratio.split(':').map(Number);
+  return matchMedia('(orientation: landscape)').matches ? a/b : b/a; };
+
+function layout() {
+  const W = area.clientWidth, H = area.clientHeight, a = aspect();
+  const w = Math.min(W, H * a), h = w / a;
+  stage.style.width = w + 'px'; stage.style.height = h + 'px';
+  const s = Math.min(w, h), st = $('#stamp');
+  st.textContent = today();
+  st.style.fontSize = s * .045 + 'px'; st.style.left = st.style.bottom = s * .04 + 'px';
+}
+function transform() { video.style.transform = `scale(${facing === 'user' ? -zoom : zoom}, ${zoom})`; }
+function setZoom(z) {
+  zoom = Math.min(5, Math.max(1, z)); transform();
+  document.querySelectorAll('#zooms button').forEach(b => {
+    b.classList.toggle('on', Math.abs(zoom - b.dataset.z) < .05); });
+  const near = [...document.querySelectorAll('#zooms button')];
+  near.forEach(b => b.textContent = b.dataset.z + 'x');
+  if (!near.some(b => b.classList.contains('on'))) {
+    const b = near[zoom < 2 ? 0 : zoom < 3 ? 1 : 2]; b.textContent = zoom.toFixed(1) + 'x'; b.classList.add('on');
+  }
+}
+
+function stopCamera() { request++; stream?.getTracks().forEach(t => t.stop()); stream = null; }
+async function startCamera() {
+  stopCamera(); const mine = request;
+  msg.textContent = '';
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: facing, width: { ideal: 4032 }, height: { ideal: 3024 } } });
+    if (mine !== request) { s.getTracks().forEach(t => t.stop()); return; }
+    stream = s; video.srcObject = s; transform();
+    await video.play();
+  } catch (e) {
+    if (mine !== request) return;
+    msg.innerHTML = '카메라를 열 수 없어요.<br>설정에서 카메라 권한을 허용해 주세요.<br>';
+    const b = document.createElement('button'); b.textContent = '다시 시도'; b.onclick = startCamera; msg.append(b);
+  }
+}
+function flip() { facing = facing === 'user' ? 'environment' : 'user'; setZoom(1); startCamera(); }
+
+function capture() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!stream || !vw || busy) return;
+  busy = true;
+  const a = aspect();
+  let w = Math.min(vw, vh * a), h = w / a;
+  w /= zoom; h /= zoom;
+  const c = document.createElement('canvas'); c.width = Math.round(w); c.height = Math.round(h);
+  const g = c.getContext('2d');
+  g.save();
+  if (facing === 'user') { g.translate(c.width, 0); g.scale(-1, 1); }
+  g.drawImage(video, (vw - w)/2, (vh - h)/2, w, h, 0, 0, c.width, c.height);
+  g.restore();
+  const s = Math.min(c.width, c.height);
+  g.font = `700 ${s * .045}px ui-monospace, Menlo, monospace`;
+  g.textBaseline = 'alphabetic'; g.fillStyle = '#ffa531';
+  g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = s * .006;
+  g.fillText(today(), s * .04, c.height - s * .045);
+  $('#flash').animate([{opacity:1},{opacity:0}], 180);
+  c.toBlob(async blob => {
+    busy = false;
+    if (!blob) return;
+    const p = { id: Date.now(), blob };
+    photos.push(p); render();
+    try { const data = await blob.arrayBuffer(); await store('readwrite', o => o.put({ id: p.id, data })); } catch {}
+  }, 'image/jpeg', .93);
+}
+
+// 저장 전에 앱이 꺼져도 사진이 남도록 기기 안(IndexedDB)에 보관
+function openDB() { return new Promise((ok, no) => {
+  const r = indexedDB.open('camera', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('p', { keyPath: 'id' });
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+}); }
+function store(mode, fn) { return new Promise((ok, no) => {
+  const t = db.transaction('p', mode), r = fn(t.objectStore('p'));
+  t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error);
+}); }
+
+function render() {
+  const last = photos.at(-1);
+  photos.forEach(p => p.url ||= URL.createObjectURL(p.blob));
+  $('#thumb').style.backgroundImage = last ? `url(${last.url})` : '';
+  $('#count').textContent = photos.length || '';
+  $('#grid').replaceChildren(...photos.map(p => Object.assign(new Image(), { src: p.url })).reverse());
+}
+
+async function save() {
+  if (!photos.length) return;
+  const files = photos.map(p => new File([p.blob], `photo_${p.id}.jpg`, { type: 'image/jpeg' }));
+  if (navigator.canShare?.({ files })) {
+    try { await navigator.share({ files }); } catch {}
+  } else {
+    photos.forEach(p => Object.assign(document.createElement('a'), { href: p.url, download: `photo_${p.id}.jpg` }).click());
+  }
+}
+let armed = 0;
+async function clearAll() {
+  const b = $('#clear');
+  if (!armed) { b.textContent = '한 번 더 누르면 삭제'; armed = setTimeout(() => { armed = 0; b.textContent = '비우기'; }, 3000); return; }
+  clearTimeout(armed); armed = 0; b.textContent = '비우기';
+  photos.forEach(p => URL.revokeObjectURL(p.url)); photos = []; render();
+  try { await store('readwrite', o => o.clear()); } catch {}
+}
+
+// 손짓: 아래로 쓸기 = 전환, 두 손가락 = 확대/축소
+const pts = new Map(); let start = null, pinch = null, multi = false;
+const dist = () => { const [a,b] = [...pts.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
+area.addEventListener('pointerdown', e => {
+  if (e.target.closest('button')) return;
+  area.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 1) { start = { x: e.clientX, y: e.clientY }; multi = false; }
+  if (pts.size === 2) { multi = true; pinch = { d: dist() || 1, z: zoom }; }
+});
+area.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 2 && pinch) setZoom(pinch.z * dist() / pinch.d);
+});
+function end(e) {
+  if (!pts.delete(e.pointerId)) return;
+  if (e.type === 'pointerup' && !multi && start) {
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (dy > 70 && dy > Math.abs(dx) * 1.5) flip();
+  }
+}
+area.addEventListener('pointerup', end); area.addEventListener('pointercancel', end);
+['gesturestart','gesturechange','dblclick','contextmenu'].forEach(n => document.addEventListener(n, e => e.preventDefault()));
+
+$('#shutter').onclick = capture;
+$('#flip').onclick = flip;
+$('#ratios').onclick = e => { const b = e.target.closest('button'); if (!b) return; ratio = b.dataset.r;
+  document.querySelectorAll('#ratios button').forEach(x => x.classList.toggle('on', x === b)); layout(); };
+$('#zooms').onclick = e => { const b = e.target.closest('button'); if (b) setZoom(+b.dataset.z); };
+$('#thumb').onclick = () => $('#gallery').style.display = 'flex';
+$('#close').onclick = () => $('#gallery').style.display = 'none';
+$('#save').onclick = save;
+$('#clear').onclick = clearAll;
+addEventListener('resize', layout);
+new ResizeObserver(layout).observe(area);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); else { layout(); startCamera(); } });
+setInterval(layout, 60000);
+
+layout(); startCamera();
+openDB().then(async d => {
+  db = d;
+  const old = await store('readonly', o => o.getAll());
+  photos = old.map(r => ({ id: r.id, blob: new Blob([r.data], { type: 'image/jpeg' }) })).concat(photos);
+  render();
+}).catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
