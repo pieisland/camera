@@ -19,6 +19,11 @@ html,body{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none;backgr
 video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
 video.ready{opacity:1;transition:opacity .18s}
 #stamp{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#date{position:absolute;right:8px;bottom:8px;width:36px;height:36px;padding:7px;background:rgba(0,0,0,.28);color:#ff9d3c}
+#date svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round}
+#date .slash{display:none}
+#date[aria-pressed="false"]{color:rgba(255,255,255,.65)}
+#date[aria-pressed="false"] .slash{display:inline}
 #flash{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
 button{border:0;background:rgba(255,255,255,.14);color:#fff;font:inherit;border-radius:99px;padding:8px 14px}
 button.on{background:#fff;color:#000;font-weight:500}
@@ -42,10 +47,11 @@ button.on{background:#fff;color:#000;font-weight:500}
 <body>
 <div id="app">
   <div class="row" id="ratios">
-    <button data-r="4:3" class="on">4:3</button><button data-r="16:9">16:9</button><button data-r="1:1">1:1</button>
+    <button data-r="4:3">4:3</button><button data-r="16:9">16:9</button><button data-r="1:1" class="on">1:1</button>
   </div>
   <div id="area">
-    <div id="stage"><video playsinline muted autoplay></video><canvas id="stamp"></canvas><div id="flash"></div></div>
+    <div id="stage"><video playsinline muted autoplay></video><canvas id="stamp"></canvas><div id="flash"></div>
+      <button id="date" aria-label="날짜 표시" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/><path class="slash" d="M4 3l16 18"/></svg></button></div>
     <div id="msg"></div>
   </div>
   <div class="row" id="zooms"><button data-z="1" class="on">1x</button><button data-z="2">2x</button><button data-z="3">3x</button></div>
@@ -63,7 +69,7 @@ button.on{background:#fff;color:#000;font-weight:500}
 <script>
 const $ = s => document.querySelector(s);
 const video = $('video'), stage = $('#stage'), area = $('#area'), msg = $('#msg');
-let facing = 'environment', ratio = '4:3', zoom = 1, stream = null, photos = [], db = null, request = 0, busy = false;
+let facing = 'environment', ratio = '1:1', zoom = 1, stream = null, photos = [], db = null, request = 0, busy = false, dated = true;
 
 const today = () => { const d = new Date(), p = n => String(n).padStart(2,'0');
   return p(d.getFullYear() % 100) + '.' + p(d.getMonth()+1) + '.' + p(d.getDate()); };
@@ -74,7 +80,7 @@ const aspect = () => { const [a,b] = ratio.split(':').map(Number);
 const SEG = ['abcdef','bc','abged','abgcd','fgbc','afgcd','afgedc','abc','abcdefg','abcdfg'];
 const LINE = { a:[0,0,1,0], b:[1,0,1,.5], c:[1,.5,1,1], d:[0,1,1,1], e:[0,.5,0,1], f:[0,0,0,.5], g:[0,.5,1,.5] };
 function drawStamp(g, width, height) {
-  const s = Math.min(width, height), H = s * .036, W = H * .52, gap = H * .09;
+  const s = Math.min(width, height), H = s * .025, W = H * .52, gap = H * .09;
   let x = s * .05;
   const y = height - s * .05 - H;
   const at = (u, v) => [x + u * W + (1 - v) * H * .1, y + v * H];
@@ -103,7 +109,7 @@ function layout() {
   stage.style.width = w + 'px'; stage.style.height = h + 'px';
   const st = $('#stamp'), k = devicePixelRatio || 1;
   st.width = Math.round(w * k); st.height = Math.round(h * k);
-  drawStamp(st.getContext('2d'), st.width, st.height);
+  if (dated) drawStamp(st.getContext('2d'), st.width, st.height);
 }
 function transform() { video.style.transform = `scale(${facing === 'user' ? -zoom : zoom}, ${zoom})`; }
 function setZoom(z) {
@@ -118,12 +124,31 @@ function setZoom(z) {
 }
 
 function stopCamera() { video.classList.remove('ready'); request++; stream?.getTracks().forEach(t => t.stop()); stream = null; }
+// 렌즈를 자동 전환하는 듀얼/트리플 카메라 대신 기본 광각 렌즈 하나를 고름
+async function mainLens() {
+  try {
+    const list = await navigator.mediaDevices.enumerateDevices();
+    return list.find(d => d.kind === 'videoinput' && /back|후면/i.test(d.label) &&
+      !/dual|triple|ultra|tele|듀얼|트리플|울트라|초광각|망원/i.test(d.label))?.deviceId || null;
+  } catch { return null; }
+}
 async function startCamera() {
   stopCamera(); const mine = request;
   msg.textContent = '';
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: facing, width: { ideal: 4032 }, height: { ideal: 3024 } } });
+    const size = { width: { ideal: 4032 }, height: { ideal: 3024 } };
+    const open = which => navigator.mediaDevices.getUserMedia({ audio: false, video: { ...which, ...size } });
+    const back = facing === 'environment';
+    let id = back ? await mainLens() : null;
+    let s = await open(id ? { deviceId: { exact: id } } : { facingMode: facing });
+    // 첫 실행은 권한을 받은 뒤에야 렌즈 이름을 알 수 있어서 한 번 더 확인
+    if (back && !id && mine === request) {
+      id = await mainLens();
+      if (id && s.getVideoTracks()[0].getSettings().deviceId !== id) {
+        s.getTracks().forEach(t => t.stop());
+        s = await open({ deviceId: { exact: id } });
+      }
+    }
     if (mine !== request) { s.getTracks().forEach(t => t.stop()); return; }
     stream = s; video.srcObject = s; transform();
     await video.play();
@@ -159,7 +184,7 @@ function capture() {
   if (facing === 'user') { g.translate(c.width, 0); g.scale(-1, 1); }
   g.drawImage(video, (vw - w)/2, (vh - h)/2, w, h, 0, 0, c.width, c.height);
   g.restore();
-  drawStamp(g, c.width, c.height);
+  if (dated) drawStamp(g, c.width, c.height);
   $('#flash').animate([{opacity:1},{opacity:0}], 180);
   c.toBlob(async blob => {
     busy = false;
@@ -235,8 +260,10 @@ area.addEventListener('pointerup', end); area.addEventListener('pointercancel', 
 
 $('#shutter').onclick = capture;
 $('#flip').onclick = flip;
-$('#ratios').onclick = e => { const b = e.target.closest('button'); if (!b) return; ratio = b.dataset.r;
-  document.querySelectorAll('#ratios button').forEach(x => x.classList.toggle('on', x === b)); layout(); };
+$('#ratios').onclick = e => { const b = e.target.closest('button[data-r]'); if (!b) return; ratio = b.dataset.r;
+  document.querySelectorAll('#ratios button[data-r]').forEach(x => x.classList.toggle('on', x === b)); layout(); };
+$('#date').onclick = () => { dated = !dated; const b = $('#date');
+  b.setAttribute('aria-pressed', dated); layout(); };
 $('#zooms').onclick = e => { const b = e.target.closest('button'); if (b) setZoom(+b.dataset.z); };
 $('#thumb').onclick = () => $('#gallery').style.display = 'flex';
 $('#close').onclick = () => $('#gallery').style.display = 'none';
