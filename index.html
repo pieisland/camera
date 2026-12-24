@@ -12,15 +12,16 @@
 <title>카메라</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden;background:#000;color:#fff;font:15px -apple-system,sans-serif}
+html,body{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none;background:#000;color:#fff;font:300 14px -apple-system,sans-serif}
 #app{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:none;position:relative}
 #stage{position:relative;overflow:hidden;background:#111}
-video{width:100%;height:100%;object-fit:cover;display:block}
-#stamp{position:absolute;font-family:ui-monospace,Menlo,monospace;font-weight:700;color:#ffa531;text-shadow:0 0 3px rgba(0,0,0,.7);line-height:1}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
+video.ready{opacity:1;transition:opacity .18s}
+#stamp{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #flash{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
 button{border:0;background:rgba(255,255,255,.14);color:#fff;font:inherit;border-radius:99px;padding:8px 14px}
-button.on{background:#ffd60a;color:#000;font-weight:700}
+button.on{background:#fff;color:#000;font-weight:500}
 .row{display:flex;justify-content:center;gap:8px;padding:8px}
 #bottom{display:flex;align-items:center;justify-content:space-between;padding:8px 28px 14px}
 #shutter{width:74px;height:74px;border-radius:50%;background:#fff;border:4px solid #000;outline:3px solid #fff}
@@ -44,7 +45,7 @@ button.on{background:#ffd60a;color:#000;font-weight:700}
     <button data-r="4:3" class="on">4:3</button><button data-r="16:9">16:9</button><button data-r="1:1">1:1</button>
   </div>
   <div id="area">
-    <div id="stage"><video playsinline muted autoplay></video><div id="stamp"></div><div id="flash"></div></div>
+    <div id="stage"><video playsinline muted autoplay></video><canvas id="stamp"></canvas><div id="flash"></div></div>
     <div id="msg"></div>
   </div>
   <div class="row" id="zooms"><button data-z="1" class="on">1x</button><button data-z="2">2x</button><button data-z="3">3x</button></div>
@@ -69,13 +70,40 @@ const today = () => { const d = new Date(), p = n => String(n).padStart(2,'0');
 const aspect = () => { const [a,b] = ratio.split(':').map(Number);
   return matchMedia('(orientation: landscape)').matches ? a/b : b/a; };
 
+// 필름카메라 날짜: 얇은 7세그먼트 숫자를 직접 그림 (화면과 사진이 같은 모양)
+const SEG = ['abcdef','bc','abged','abgcd','fgbc','afgcd','afgedc','abc','abcdefg','abcdfg'];
+const LINE = { a:[0,0,1,0], b:[1,0,1,.5], c:[1,.5,1,1], d:[0,1,1,1], e:[0,.5,0,1], f:[0,0,0,.5], g:[0,.5,1,.5] };
+function drawStamp(g, width, height) {
+  const s = Math.min(width, height), H = s * .036, W = H * .52, gap = H * .09;
+  let x = s * .05;
+  const y = height - s * .05 - H;
+  const at = (u, v) => [x + u * W + (1 - v) * H * .1, y + v * H];
+  g.save();
+  g.strokeStyle = g.fillStyle = '#ff9d3c'; g.lineWidth = Math.max(1, H * .085); g.lineCap = 'round';
+  g.shadowColor = 'rgba(255,80,0,.85)'; g.shadowBlur = H * .25;
+  for (const ch of today()) {
+    if (ch === '.') {
+      g.beginPath(); g.arc(...at(.15, 1), H * .065, 0, Math.PI * 2); g.fill();
+      x += W * .65; continue;
+    }
+    g.beginPath();
+    for (const k of SEG[ch]) {
+      const [x1, y1, x2, y2] = LINE[k], p = at(x1, y1), q = at(x2, y2);
+      const dx = q[0] - p[0], dy = q[1] - p[1], t = gap / Math.hypot(dx, dy);
+      g.moveTo(p[0] + dx * t, p[1] + dy * t); g.lineTo(q[0] - dx * t, q[1] - dy * t);
+    }
+    g.stroke();
+    x += W + H * .3;
+  }
+  g.restore();
+}
 function layout() {
   const W = area.clientWidth, H = area.clientHeight, a = aspect();
   const w = Math.min(W, H * a), h = w / a;
   stage.style.width = w + 'px'; stage.style.height = h + 'px';
-  const s = Math.min(w, h), st = $('#stamp');
-  st.textContent = today();
-  st.style.fontSize = s * .045 + 'px'; st.style.left = st.style.bottom = s * .04 + 'px';
+  const st = $('#stamp'), k = devicePixelRatio || 1;
+  st.width = Math.round(w * k); st.height = Math.round(h * k);
+  drawStamp(st.getContext('2d'), st.width, st.height);
 }
 function transform() { video.style.transform = `scale(${facing === 'user' ? -zoom : zoom}, ${zoom})`; }
 function setZoom(z) {
@@ -89,7 +117,7 @@ function setZoom(z) {
   }
 }
 
-function stopCamera() { request++; stream?.getTracks().forEach(t => t.stop()); stream = null; }
+function stopCamera() { video.classList.remove('ready'); request++; stream?.getTracks().forEach(t => t.stop()); stream = null; }
 async function startCamera() {
   stopCamera(); const mine = request;
   msg.textContent = '';
@@ -99,17 +127,28 @@ async function startCamera() {
     if (mine !== request) { s.getTracks().forEach(t => t.stop()); return; }
     stream = s; video.srcObject = s; transform();
     await video.play();
+    await settled(mine);
+    if (mine === request) video.classList.add('ready');
   } catch (e) {
     if (mine !== request) return;
     msg.innerHTML = '카메라를 열 수 없어요.<br>설정에서 카메라 권한을 허용해 주세요.<br>';
     const b = document.createElement('button'); b.textContent = '다시 시도'; b.onclick = startCamera; msg.append(b);
   }
 }
+// 크기가 0.4초 동안 그대로면 안정된 것으로 봄 (최대 2초)
+async function settled(mine) {
+  let last = '', same = 0;
+  for (let i = 0; i < 20 && same < 4 && mine === request; i++) {
+    await new Promise(ok => setTimeout(ok, 100));
+    const size = video.videoWidth + 'x' + video.videoHeight;
+    same = video.videoWidth && size === last ? same + 1 : 0; last = size;
+  }
+}
 function flip() { facing = facing === 'user' ? 'environment' : 'user'; setZoom(1); startCamera(); }
 
 function capture() {
   const vw = video.videoWidth, vh = video.videoHeight;
-  if (!stream || !vw || busy) return;
+  if (!stream || !vw || busy || !video.classList.contains('ready')) return;
   busy = true;
   const a = aspect();
   let w = Math.min(vw, vh * a), h = w / a;
@@ -120,11 +159,7 @@ function capture() {
   if (facing === 'user') { g.translate(c.width, 0); g.scale(-1, 1); }
   g.drawImage(video, (vw - w)/2, (vh - h)/2, w, h, 0, 0, c.width, c.height);
   g.restore();
-  const s = Math.min(c.width, c.height);
-  g.font = `700 ${s * .045}px ui-monospace, Menlo, monospace`;
-  g.textBaseline = 'alphabetic'; g.fillStyle = '#ffa531';
-  g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = s * .006;
-  g.fillText(today(), s * .04, c.height - s * .045);
+  drawStamp(g, c.width, c.height);
   $('#flash').animate([{opacity:1},{opacity:0}], 180);
   c.toBlob(async blob => {
     busy = false;
@@ -194,6 +229,7 @@ function end(e) {
     if (dy > 70 && dy > Math.abs(dx) * 1.5) flip();
   }
 }
+area.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
 area.addEventListener('pointerup', end); area.addEventListener('pointercancel', end);
 ['gesturestart','gesturechange','dblclick','contextmenu'].forEach(n => document.addEventListener(n, e => e.preventDefault()));
 
