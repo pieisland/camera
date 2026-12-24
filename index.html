@@ -54,10 +54,7 @@ button.on{background:#fff;color:#000;font-weight:500}
 #actions button{min-width:120px;padding:11px 16px}
 #gallery p{text-align:center;color:#aaa;font-size:13px;padding:8px}
 #viewer{position:fixed;inset:0;background:#000;display:none;align-items:center;justify-content:center;touch-action:none}
-#viewer img{max-width:100%;max-height:100%;pointer-events:none}
-#track,#track div{position:absolute;inset:0}
-#track div{display:flex;align-items:center;justify-content:center;will-change:transform;backface-visibility:hidden}
-#track{will-change:transform}
+#view{position:absolute;inset:0;width:100%;height:100%}
 #viewer button{z-index:1}
 #back,#pick{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:12px}
 #pick{left:auto;right:12px}
@@ -86,11 +83,11 @@ button.on{background:#fff;color:#000;font-weight:500}
 </div>
 <div id="gallery">
   <div class="row"><button id="close">닫기</button><button id="select">선택</button><button id="all">전체 선택</button></div>
-  <p>저장을 누른 뒤 "이미지 저장"을 선택하세요. 저장을 확인한 다음 지워 주세요.</p>
+  <p>저장을 누른 뒤 "이미지 저장"을 선택하세요. 저장을 확인한 다음 지워 주세요. (v8)</p>
   <div id="grid"></div>
   <div class="row" id="actions"><button id="clear">비우기</button><button id="save" class="on">사진 앱에 저장</button></div>
 </div>
-<div id="viewer"><div id="track"><div><img alt="" decoding="sync" loading="eager"></div><div><img alt="찍은 사진 크게 보기" decoding="sync" loading="eager"></div><div><img alt="" decoding="sync" loading="eager"></div></div><button id="back">닫기</button><button id="pick">선택</button></div>
+<div id="viewer"><canvas id="view" role="img" aria-label="찍은 사진 크게 보기"></canvas><button id="back">닫기</button><button id="pick">선택</button></div>
 <script>
 const $ = s => document.querySelector(s);
 const video = $('video'), stage = $('#stage'), area = $('#area'), msg = $('#msg');
@@ -342,42 +339,81 @@ $('#all').onclick = () => { picked = new Set(picked.size === photos.length ? [] 
 $('#select').onclick = () => { picking = !picking; picked.clear(); disarm(); };
 $('#save').onclick = save;
 // 크게 보기: 좌우로 넘기기, 두 손가락/두 번 누르기로 확대, 아래로 쓸어 닫기
-const viewer = $('#viewer'), track = $('#track');
-const slides = [...track.children];               // [이전, 현재, 다음]
-let big = slides[1].firstChild;
-let shown = 0, sliding = false, z = 1, tx = 0, ty = 0;
+// 사진을 미리 읽어 둔 뒤 캔버스 하나에 직접 그림 (넘기는 중에 빈 화면이 생기지 않음)
+const viewer = $('#viewer'), view = $('#view');
+const cache = new Map(), GAP = 16;
+let shown = 0, sliding = false, z = 1, tx = 0, ty = 0, offset = 0;
 function markViewer() {
   const p = photos[shown], on = !!p && picked.has(p.id);
   $('#pick').classList.toggle('sel', on); $('#pick').textContent = on ? '✓ 선택됨' : '선택';
 }
+function load(p) {
+  if (!cache.has(p.id)) {
+    const item = { canvas: null }; cache.set(p.id, item);
+    item.ready = (async () => {
+      const img = new Image(); img.src = p.url; await img.decode();
+      const k = Math.min(1, 2560 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      item.canvas = c; draw();
+    })().catch(() => cache.delete(p.id));
+  }
+  return cache.get(p.id);
+}
+// 현재 사진과 양옆 사진만 메모리에 둠
+function preload() {
+  const keep = [photos[shown - 1], photos[shown], photos[shown + 1]].filter(Boolean);
+  keep.forEach(load);
+  for (const id of cache.keys()) if (!keep.some(p => p.id === id)) cache.delete(id);
+}
+function size(c) {   // 화면에 꽉 차게 맞춘 크기
+  const k = Math.min(viewer.clientWidth / c.width, viewer.clientHeight / c.height);
+  return { w: c.width * k, h: c.height * k };
+}
+function draw() {
+  if (viewer.style.display !== 'flex') return;
+  const W = viewer.clientWidth, H = viewer.clientHeight, d = devicePixelRatio || 1;
+  if (view.width !== Math.round(W * d) || view.height !== Math.round(H * d)) { view.width = Math.round(W * d); view.height = Math.round(H * d); }
+  const g = view.getContext('2d');
+  g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); g.imageSmoothingQuality = 'high';
+  for (const k of [-1, 0, 1]) {            // 왼쪽이 더 최신, 오른쪽이 더 오래된 사진
+    const p = photos[shown - k], c = p && cache.get(p.id)?.canvas;
+    if (!c) continue;
+    const { w, h } = size(c), zk = k ? 1 : z;
+    const x = W / 2 + k * (W + GAP) + offset + (k ? 0 : tx), y = H / 2 + (k ? 0 : ty);
+    g.drawImage(c, x - w * zk / 2, y - h * zk / 2, w * zk, h * zk);
+  }
+}
 function place() {
-  const mx = Math.max(0, (big.offsetWidth * z - viewer.clientWidth) / 2);
-  const my = Math.max(0, (big.offsetHeight * z - viewer.clientHeight) / 2);
-  tx = Math.min(mx, Math.max(-mx, tx)); ty = Math.min(my, Math.max(-my, ty));
-  big.style.transform = z === 1 ? '' : `translate(${tx}px, ${ty}px) scale(${z})`;
+  const c = cache.get(photos[shown]?.id)?.canvas;
+  if (c) {
+    const { w, h } = size(c);
+    const mx = Math.max(0, (w * z - viewer.clientWidth) / 2), my = Math.max(0, (h * z - viewer.clientHeight) / 2);
+    tx = Math.min(mx, Math.max(-mx, tx)); ty = Math.min(my, Math.max(-my, ty));
+  }
+  draw();
 }
-function reset() { z = 1; tx = ty = 0; big.style.transform = ''; }
-// 세 칸을 옆으로 나란히 놓고, 양옆 사진까지 미리 디코딩해 둠
-function fill() {
-  slides.forEach((slide, k) => {
-    slide.style.transform = `translateX(calc(${(k - 1) * 100}% + ${(k - 1) * 16}px))`;   // 사진 사이 16px 간격
-    const img = slide.firstChild, p = photos[shown - (k - 1)];   // 왼쪽이 더 최신, 오른쪽이 더 오래된 사진
-    img.alt = k === 1 ? '찍은 사진 크게 보기' : ''; img.style.transform = ''; img.style.visibility = p ? '' : 'hidden';
-    if (p && img.getAttribute('src') !== p.url) { img.src = p.url; img.decode().catch(() => {}); }
-  });
-  big = slides[1].firstChild;
-}
+function reset() { z = 1; tx = ty = 0; }
 function show(i) {
-  shown = Math.min(photos.length - 1, Math.max(0, i)); z = 1; tx = ty = 0; fill(); markViewer();
-  if (viewer.style.display !== 'flex') { viewer.style.display = 'flex'; viewer.animate([{ opacity: 0 }, { opacity: 1 }], 180); }
+  shown = Math.min(photos.length - 1, Math.max(0, i)); reset(); offset = 0; markViewer();
+  const opening = viewer.style.display !== 'flex';
+  viewer.style.display = 'flex'; preload(); draw();
+  if (opening) viewer.animate([{ opacity: 0 }, { opacity: 1 }], 180);
 }
-const hide = () => { viewer.style.display = 'none'; track.style.transform = ''; reset(); };
-const move = x => `translateX(${x}px)`;
-async function glide(from, to) {
-  track.style.transform = move(to);
-  await track.animate([{ transform: move(from) }, { transform: move(to) }],
-    { duration: 240, easing: 'cubic-bezier(.25,.8,.35,1)' }).finished.catch(() => {});
+const hide = () => { viewer.style.display = 'none'; reset(); offset = 0; cache.clear(); };
+function glide(to) {
+  const from = offset, t0 = performance.now();
+  return new Promise(done => {
+    const step = now => {
+      const t = Math.min(1, Math.max(0, (now - t0) / 240));
+      offset = from + (to - from) * (1 - (1 - t) ** 3); draw();
+      t < 1 ? requestAnimationFrame(step) : done();
+    };
+    requestAnimationFrame(step);
+  });
 }
+addEventListener('resize', draw);
 
 const fingers = new Map(); let g0 = null, pinched = false, lastTap = 0;
 const center = e => ({ x: e.clientX - viewer.clientWidth / 2, y: e.clientY - viewer.clientHeight / 2 });
@@ -392,7 +428,7 @@ viewer.onpointerdown = e => {
   if (sliding || e.target.closest('button')) return;
   if (!fingers.size) pinched = false;
   viewer.setPointerCapture(e.pointerId); fingers.set(e.pointerId, center(e));
-  if (fingers.size > 1) { pinched = true; track.style.transform = ''; }
+  if (fingers.size > 1) { pinched = true; offset = 0; }
   anchor();
 };
 viewer.onpointermove = e => {
@@ -407,10 +443,10 @@ viewer.onpointermove = e => {
     tx = g0.tx + a.x - g0.x; ty = g0.ty + a.y - g0.y; place();
   } else if (!pinched) {
     const dx = a.x - g0.x;
-    track.style.transform = move(photos[shown + (dx > 0 ? 1 : -1)] ? dx : dx / 3);
+    offset = photos[shown + (dx > 0 ? 1 : -1)] ? dx : dx / 3; draw();
   }
 };
-viewer.onpointercancel = e => { fingers.delete(e.pointerId); anchor(); track.style.transform = ''; place(); };
+viewer.onpointercancel = e => { fingers.delete(e.pointerId); anchor(); offset = 0; place(); };
 viewer.onpointerup = async e => {
   if (!fingers.has(e.pointerId)) return;
   const start = g0, end = center(e);
@@ -418,24 +454,24 @@ viewer.onpointerup = async e => {
   if (fingers.size) return;
   const dx = end.x - start.x, dy = end.y - start.y;
   if (!pinched && Math.hypot(dx, dy) < 10) {          // 두 번 누르면 확대/원래대로
+    offset = 0;
     const now = performance.now();
     if (now - lastTap < 300) {
-      if (z > 1) reset(); else { z = 2.5; tx = -end.x * 1.5; ty = -end.y * 1.5; place(); }
+      if (z > 1) reset(); else { z = 2.5; tx = -end.x * 1.5; ty = -end.y * 1.5; }
       lastTap = 0;
     } else lastTap = now;
-    return;
+    return place();
   }
   if (pinched || z > 1) return place();
-  track.style.transform = '';
   if (dy > 90 && dy > Math.abs(dx)) return hide();
-  const dir = dx > 0 ? 1 : -1, i = shown + dir, W = viewer.clientWidth;
-  if (Math.abs(dx) <= 50 || !photos[i]) return glide(photos[i] ? dx : dx / 3, 0);
+  const dir = dx > 0 ? 1 : -1, i = shown + dir;
   sliding = true;
-  await glide(dx, dir * (W + 16));
-  // 이미 그려진 칸을 그대로 가운데로 옮겨서 깜빡임이 없게 함
-  if (dir < 0) slides.push(slides.shift()); else slides.unshift(slides.pop());
-  track.style.transform = '';
-  show(i);
+  if (Math.abs(dx) <= 50 || !photos[i]) await glide(0);
+  else {
+    await load(photos[i]).ready;                      // 다음 사진이 준비된 뒤에 넘김
+    await glide(dir * (viewer.clientWidth + GAP));
+    show(i);
+  }
   sliding = false;
 };
 $('#back').onclick = hide;
