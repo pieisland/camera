@@ -56,7 +56,8 @@ button.on{background:#fff;color:#000;font-weight:500}
 #viewer{position:fixed;inset:0;background:#000;display:none;align-items:center;justify-content:center;touch-action:none}
 #viewer img{max-width:100%;max-height:100%;pointer-events:none}
 #track,#track div{position:absolute;inset:0}
-#track div{display:flex;align-items:center;justify-content:center}
+#track div{display:flex;align-items:center;justify-content:center;will-change:transform;backface-visibility:hidden}
+#track{will-change:transform}
 #viewer button{z-index:1}
 #back,#pick{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:12px}
 #pick{left:auto;right:12px}
@@ -72,7 +73,7 @@ button.on{background:#fff;color:#000;font-weight:500}
   </div>
   <div id="area">
     <div id="stage"><video playsinline muted autoplay></video><canvas id="stamp"></canvas><div id="flash"></div>
-      <button id="quality" aria-label="화질 변경">High</button><div id="info"></div>
+      <button id="quality" aria-label="화질 변경">Mid</button><div id="info"></div>
       <button id="date" aria-label="날짜 표시" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/><path class="slash" d="M4 3l16 18"/></svg></button></div>
     <div id="msg"></div>
   </div>
@@ -89,11 +90,11 @@ button.on{background:#fff;color:#000;font-weight:500}
   <div id="grid"></div>
   <div class="row" id="actions"><button id="clear">비우기</button><button id="save" class="on">사진 앱에 저장</button></div>
 </div>
-<div id="viewer"><div id="track"><div><img alt=""></div><div><img alt="찍은 사진 크게 보기"></div><div><img alt=""></div></div><button id="back">닫기</button><button id="pick">선택</button></div>
+<div id="viewer"><div id="track"><div><img alt="" decoding="sync" loading="eager"></div><div><img alt="찍은 사진 크게 보기" decoding="sync" loading="eager"></div><div><img alt="" decoding="sync" loading="eager"></div></div><button id="back">닫기</button><button id="pick">선택</button></div>
 <script>
 const $ = s => document.querySelector(s);
 const video = $('video'), stage = $('#stage'), area = $('#area'), msg = $('#msg');
-let facing = 'environment', ratio = '1:1', zoom = 1, stream = null, photos = [], db = null, request = 0, busy = false, sharing = false, resume = null, picking = false, picked = new Set(), dated = true, level = 0, infoTimer = 0;
+let facing = 'environment', ratio = '1:1', zoom = 1, stream = null, photos = [], db = null, request = 0, busy = false, sharing = false, resume = null, picking = false, picked = new Set(), dated = true, level = 1, infoTimer = 0;
 // 저장할 사진의 긴 변 최대 픽셀
 const LEVELS = [{ name: 'High', max: Infinity, q: .95 }, { name: 'Mid', max: 2048, q: .9 }, { name: 'Low', max: 1280, q: .85 }];
 
