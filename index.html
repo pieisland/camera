@@ -19,11 +19,12 @@ html,body{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none;backgr
 #stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
 #stage video.ready{opacity:1;transition:opacity .18s}
 #stamp{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#date{position:absolute;right:8px;bottom:8px;width:36px;height:36px;padding:7px;background:rgba(0,0,0,.28);color:#ff9d3c}
-#date svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round}
-#date .slash{display:none}
-#date[aria-pressed="false"]{color:rgba(255,255,255,.65)}
-#date[aria-pressed="false"] .slash{display:inline}
+#geo{right:52px!important}
+#date,#geo{position:absolute;right:8px;bottom:8px;width:36px;height:36px;padding:7px;background:rgba(0,0,0,.28);color:#ff9d3c}
+#date svg,#geo svg{display:block;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round}
+#date .slash,#geo .slash{display:none}
+#date[aria-pressed="false"],#geo[aria-pressed="false"]{color:rgba(255,255,255,.65)}
+#date[aria-pressed="false"] .slash,#geo[aria-pressed="false"] .slash{display:inline}
 #quality{position:absolute;right:8px;top:8px;padding:5px 10px;font-size:12px;background:rgba(0,0,0,.35)}
 #info{position:absolute;left:8px;right:8px;top:46px;text-align:right;font-size:12px;line-height:1.5;text-shadow:0 0 4px #000;pointer-events:none;white-space:pre-line}
 #modes{padding:0 0 4px;gap:4px}
@@ -39,6 +40,7 @@ html,body{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none;backgr
 #grid div.clip::before{content:'▶';position:absolute;left:8px;bottom:6px;font-size:14px;text-shadow:0 0 4px #000;z-index:1;pointer-events:none}
 #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 84px);transform:translateX(-50%);white-space:nowrap;padding:10px 18px;border-radius:99px;background:rgba(255,255,255,.95);color:#000;font-weight:500;opacity:0;pointer-events:none;transition:opacity .25s;z-index:5}
 #toast.on{opacity:1}
+#one{position:absolute;right:16px;bottom:calc(env(safe-area-inset-bottom) + 24px);min-width:80px}
 #flash{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
 button{border:0;background:rgba(255,255,255,.14);color:#fff;font:inherit;border-radius:99px;padding:8px 14px}
 button.on{background:#fff;color:#000;font-weight:500}
@@ -85,6 +87,7 @@ button.on{background:#fff;color:#000;font-weight:500}
     <div id="stage"><video playsinline muted autoplay></video><canvas id="stamp"></canvas><div id="flash"></div>
       <div id="timer"></div>
       <button id="quality" aria-label="화질 변경">Mid</button><div id="info"></div>
+      <button id="geo" aria-label="위치 기록" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/><path class="slash" d="M4 3l16 18"/></svg></button>
       <button id="date" aria-label="날짜 표시" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/><path class="slash" d="M4 3l16 18"/></svg></button></div>
     <div id="msg"></div>
   </div>
@@ -98,12 +101,12 @@ button.on{background:#fff;color:#000;font-weight:500}
 </div>
 <div id="gallery">
   <div class="row"><button id="close">닫기</button><button id="select">선택</button><button id="all">전체 선택</button></div>
-  <p>저장을 누른 뒤 "이미지 저장"이나 "비디오 저장"을 선택하세요. 저장을 확인한 다음 지워 주세요. (v15)</p>
+  <p>저장을 누른 뒤 "이미지 저장"이나 "비디오 저장"을 선택하세요. 저장을 확인한 다음 지워 주세요. (v17)</p>
   <div id="grid"></div>
   <div class="row" id="actions"><button id="clear">비우기</button><button id="save" class="on">사진 앱에 저장</button></div>
 </div>
 <div id="toast" role="status"></div>
-<div id="viewer"><canvas id="view" role="img" aria-label="찍은 사진 크게 보기"></canvas><video id="player" controls playsinline muted></video><button id="play">▶ 재생</button><button id="back">닫기</button><button id="pick">선택</button></div>
+<div id="viewer"><canvas id="view" role="img" aria-label="찍은 사진 크게 보기"></canvas><video id="player" controls playsinline muted></video><button id="play">▶ 재생</button><button id="back">닫기</button><button id="pick">선택</button><button id="one" class="on">저장</button></div>
 <script>
 const $ = s => document.querySelector(s);
 const video = $('video'), stage = $('#stage'), area = $('#area'), msg = $('#msg');
@@ -226,6 +229,24 @@ function showInfo() {
     : f.vw ? `저장 ${f.outW}×${f.outH} (${(f.outW * f.outH / 1e6).toFixed(1)}MP)\n카메라 ${f.vw}×${f.vh}` : '';
   clearTimeout(infoTimer); infoTimer = setTimeout(() => { $('#info').textContent = ''; }, 3500);
 }
+// 위치 기록: 켜 둔 동안 위치를 따라가다가, 셔터를 누를 때의 값을 사진에 담음
+let geoOn = false, watchId = null, fix = null, announce = false;
+const place_now = () => geoOn && fix && Date.now() - fix.at < 120000 ? { lat: fix.lat, lon: fix.lon, alt: fix.alt } : null;
+function stopWatch() { if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; }
+function startWatch() {
+  if (!geoOn || watchId !== null) return;
+  watchId = navigator.geolocation.watchPosition(
+    g => { if (announce) { announce = false; toast('📍 위치 기록 켬'); } fix = { lat: g.coords.latitude, lon: g.coords.longitude, alt: g.coords.altitude, at: Date.now() }; },
+    e => { if (e.code === 1) { setGeo(false); toast('설정에서 위치 권한을 허용해 주세요'); } },
+    { enableHighAccuracy: true, maximumAge: 30000 });
+}
+function setGeo(on, byUser) {
+  geoOn = on && !!navigator.geolocation; fix = null; stopWatch();
+  $('#geo').setAttribute('aria-pressed', geoOn);
+  try { if (byUser) localStorage.setItem('geo', geoOn ? '1' : '0'); } catch {}
+  announce = !!byUser;
+  if (geoOn) { if (byUser) toast('위치를 찾는 중…'); startWatch(); }
+}
 function capture() {
   const { vw, vh, w, h, outW, outH } = frame();
   if (!stream || !vw || busy || !video.classList.contains('ready')) return;
@@ -238,12 +259,13 @@ function capture() {
   g.restore();
   if (dated) drawStamp(g, c.width, c.height);
   $('#flash').animate([{opacity:1},{opacity:0}], 180);
+  const loc = place_now();
   c.toBlob(async blob => {
     busy = false;
     if (!blob) return;
-    const p = { id: Date.now(), blob };
+    const p = { id: Date.now(), blob, loc };
     photos.push(p); render();
-    try { const data = await blob.arrayBuffer(); await store('readwrite', o => o.put({ id: p.id, data })); } catch {}
+    try { const data = await blob.arrayBuffer(); await store('readwrite', o => o.put({ id: p.id, data, loc: p.loc })); } catch {}
   }, 'image/jpeg', LEVELS[level].q);
 }
 
@@ -261,32 +283,50 @@ function store(mode, fn) { return new Promise((ok, no) => {
 const isClip = p => p.blob.type.startsWith('video');
 const fileName = p => `${isClip(p) ? 'video' : 'photo'}_${p.id}.${!isClip(p) ? 'jpg' : p.blob.type.includes('mp4') ? 'mp4' : 'webm'}`;
 // JPEG 앞부분에 촬영 시각(EXIF)을 끼워 넣음. 저장창은 누른 즉시 열어야 해서 동기 방식으로 만듦
-function exif(time) {
+function exif(time, loc) {
   const d = new Date(time), p = n => String(n).padStart(2, '0');
-  const when = `${d.getFullYear()}:${p(d.getMonth()+1)}:${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}\0`;
+  const when = `${d.getFullYear()}:${p(d.getMonth()+1)}:${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   const off = -d.getTimezoneOffset(), a = Math.abs(off);
-  const zone = `${off < 0 ? '-' : '+'}${p(Math.floor(a / 60))}:${p(a % 60)}\0`;
-  const b = new Uint8Array(10 + 164), v = new DataView(b.buffer), t = 10;   // t: TIFF 시작 위치
-  v.setUint16(0, 0xFFE1); v.setUint16(2, b.length - 2);
-  const text = (at, str) => [...str].forEach((c, i) => b[at + i] = c.charCodeAt(0));
-  const entry = (at, tag, type, count, value) => {
-    v.setUint16(t + at, tag, true); v.setUint16(t + at + 2, type, true);
-    v.setUint32(t + at + 4, count, true); v.setUint32(t + at + 8, value, true);
+  const zone = `${off < 0 ? '-' : '+'}${p(Math.floor(a / 60))}:${p(a % 60)}`;
+  // 항목: [번호, 종류, 개수, 값 바이트]
+  const le = (n, size) => Array.from({ length: size }, (_, i) => Math.floor(n / 256 ** i) % 256);
+  const text = (tag, str) => [tag, 2, str.length + 1, [...str + '\0'].map(c => c.charCodeAt(0))];
+  const long = (tag, n) => [tag, 4, 1, le(n, 4)];
+  const ratio = (tag, list) => [tag, 5, list.length, list.flatMap(([n, m]) => [...le(n, 4), ...le(m, 4)])];
+  const size = ifd => 6 + ifd.reduce((t, e) => t + 12 + (e[3].length > 4 ? e[3].length + e[3].length % 2 : 0), 0);
+  const write = (ifd, start) => {
+    let at = start + 6 + ifd.length * 12;
+    const head = le(ifd.length, 2), data = [];
+    for (const [tag, type, count, v] of ifd) {
+      head.push(...le(tag, 2), ...le(type, 2), ...le(count, 4));
+      if (v.length > 4) {
+        head.push(...le(at, 4));
+        const padded = v.length % 2 ? [...v, 0] : v;
+        data.push(...padded); at += padded.length;
+      } else head.push(...v, ...Array(4 - v.length).fill(0));
+    }
+    return [...head, 0, 0, 0, 0, ...data];
   };
-  text(4, 'Exif'); text(t, 'II'); v.setUint16(t + 2, 42, true); v.setUint32(t + 4, 8, true);
-  v.setUint16(t + 8, 2, true);                // 기본 정보 2개
-  entry(10, 0x0132, 2, 20, 38);               // 날짜
-  entry(22, 0x8769, 4, 1, 58);                // 촬영 정보 위치
-  text(t + 38, when);
-  v.setUint16(t + 58, 4, true);               // 촬영 정보 4개
-  entry(60, 0x9003, 2, 20, 114);              // 촬영 시각
-  entry(72, 0x9004, 2, 20, 134);
-  entry(84, 0x9010, 2, 7, 154);               // 시간대
-  entry(96, 0x9011, 2, 7, 154);
-  text(t + 114, when); text(t + 134, when); text(t + 154, zone);
-  return b;
+  const shot = [text(0x9003, when), text(0x9004, when), text(0x9010, zone), text(0x9011, zone)];
+  const gps = [];
+  if (loc) {
+    const dms = x => { const t = Math.round(Math.abs(x) * 36000000); return [[Math.floor(t / 36000000), 1], [Math.floor(t / 600000) % 60, 1], [t % 600000, 10000]]; };
+    gps.push([0, 1, 4, [2, 3, 0, 0]],
+      text(1, loc.lat < 0 ? 'S' : 'N'), ratio(2, dms(loc.lat)),
+      text(3, loc.lon < 0 ? 'W' : 'E'), ratio(4, dms(loc.lon)));
+    if (loc.alt != null) gps.push([5, 1, 1, [loc.alt < 0 ? 1 : 0]], ratio(6, [[Math.round(Math.abs(loc.alt) * 100), 100]]));
+  }
+  const base = [text(0x0132, when), long(0x8769, 0)];
+  if (loc) base.push(long(0x8825, 0));
+  const shotAt = 8 + size(base), gpsAt = shotAt + size(shot);
+  base[1] = long(0x8769, shotAt);
+  if (loc) base[2] = long(0x8825, gpsAt);
+  const body = [...'Exif\0\0'].map(c => c.charCodeAt(0)).concat(
+    [0x49, 0x49, 42, 0, 8, 0, 0, 0], write(base, 8), write(shot, shotAt), loc ? write(gps, gpsAt) : []);
+  const n = body.length + 2;
+  return new Uint8Array([0xFF, 0xE1, n >> 8, n & 255, ...body]);
 }
-const fileParts = p => isClip(p) ? [p.blob] : [p.blob.slice(0, 2), exif(p.id), p.blob.slice(2)];
+const fileParts = p => isClip(p) ? [p.blob] : [p.blob.slice(0, 2), exif(p.id, p.loc), p.blob.slice(2)];
 function render() {
   const last = photos.at(-1);
   // thumb는 목록에 보이는 그림 (동영상은 첫 장면)
@@ -322,8 +362,7 @@ function toast(text) {
   $('#toast').textContent = text; $('#toast').classList.add('on');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('on'), 2500);
 }
-async function save() {
-  const list = chosen();
+async function save(list = chosen()) {
   if (!list.length) return;
   const files = list.map(p => new File(fileParts(p), fileName(p), { type: p.blob.type.split(';')[0] }));
   if (navigator.canShare?.({ files })) {
@@ -339,7 +378,7 @@ async function save() {
 }
 let armed = 0;
 function restart() {
-  try { sessionStorage.setItem('resume', JSON.stringify({ picking, picked: [...picked] })); } catch {}
+  try { sessionStorage.setItem('resume', JSON.stringify({ picking, picked: [...picked], view: viewer.style.display === 'flex' ? photos[shown].id : null })); } catch {}
   location.reload();
 }
 async function clearAll() {
@@ -462,6 +501,7 @@ $('#ratios').onclick = e => { const b = e.target.closest('button[data-r]'); if (
 $('#date').onclick = () => { dated = !dated; const b = $('#date');
   b.setAttribute('aria-pressed', dated); layout(); };
 $('#quality').onclick = () => { level = (level + 1) % LEVELS.length; $('#quality').textContent = LEVELS[level].name; showInfo(); };
+$('#geo').onclick = () => setGeo(!geoOn, true);
 $('#zooms').onclick = e => { const b = e.target.closest('button'); if (b) setZoom(+b.dataset.z); };
 $('#thumb').onclick = () => { if (!rec) { stopMic(); $('#gallery').style.display = 'flex'; } };
 $('#close').onclick = () => { picking = false; picked.clear(); disarm(); $('#gallery').style.display = 'none';
@@ -469,7 +509,8 @@ $('#close').onclick = () => { picking = false; picked.clear(); disarm(); $('#gal
   if (mode === 'video') openMic(); };
 $('#all').onclick = () => { picked = new Set(picked.size === photos.length ? [] : photos.map(p => p.id)); disarm(); };
 $('#select').onclick = () => { picking = !picking; picked.clear(); disarm(); };
-$('#save').onclick = save;
+$('#save').onclick = () => save();
+$('#one').onclick = () => save([photos[shown]]);
 // 크게 보기: 좌우로 넘기기, 두 손가락/두 번 누르기로 확대, 아래로 쓸어 닫기
 // 사진을 미리 읽어 둔 뒤 캔버스 하나에 직접 그림 (넘기는 중에 빈 화면이 생기지 않음)
 const viewer = $('#viewer'), view = $('#view');
@@ -631,7 +672,7 @@ $('#grid').onclick = e => {
 $('#clear').onclick = clearAll;
 addEventListener('resize', layout);
 new ResizeObserver(layout).observe(area);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { stopRecording(); stopMic(); stopCamera(); } else { layout(); if (!resume) startCamera(); if (mode === 'video' && $('#gallery').style.display !== 'flex') openMic(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { stopRecording(); stopMic(); stopCamera(); stopWatch(); } else { startWatch(); layout(); if (!resume) startCamera(); if (mode === 'video' && $('#gallery').style.display !== 'flex') openMic(); } });
 setInterval(layout, 60000);
 
 try { resume = JSON.parse(sessionStorage.getItem('resume')); sessionStorage.removeItem('resume'); } catch {}
@@ -641,14 +682,19 @@ layout(); if (!resume) startCamera();
 openDB().then(async d => {
   db = d;
   const old = await store('readonly', o => o.getAll());
-  photos = old.map(r => ({ id: r.id, blob: new Blob([r.data], { type: r.type || 'image/jpeg' }),
+  photos = old.map(r => ({ id: r.id, blob: new Blob([r.data], { type: r.type || 'image/jpeg' }), loc: r.loc,
     poster: r.poster && new Blob([r.poster], { type: 'image/jpeg' }) })).concat(photos);
   if (resume) {
     picking = resume.picking; picked = new Set(resume.picked);
     $('#gallery p').textContent = '저장 버튼을 한 번 더 눌러 주세요.';
   }
   render();
+  const i = photos.findIndex(p => p.id === resume?.view);
+  if (i >= 0) { show(i); toast('저장 버튼을 한 번 더 눌러 주세요'); }
 }).catch(() => {});
+let geoOff = false;
+try { geoOff = localStorage.getItem('geo') === '0'; } catch {}
+setGeo(!geoOff);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
